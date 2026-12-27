@@ -82,13 +82,13 @@ namespace AwSwitch
             Interlocked.Increment(ref followRevision);
             if (notice!=null) {notice.Dispose();notice=null;}
         }
-        private void ShowFollowNotice(bool local)
+        private void ShowFollowNotice(bool local,string warning=null)
         {
             if (!interactive || !(panel is WindowsDdc) || !settings.FollowMouse || route==null ||
                 quitting || sleeping || sessionAway || capture!=null || audience!=null || picking || drawing) return;
             try {
                 if (notice==null) notice=new FollowNotice();
-                notice.Present(monitorBounds,local);
+                notice.Present(monitorBounds,local,warning);
             } catch (Exception) {
                 // A failed visual acknowledgement must never repeat or undo USB.
                 if (notice!=null) {notice.Dispose();notice=null;}

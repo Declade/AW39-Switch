@@ -115,6 +115,49 @@ AWUSBDevices AWMacDevices(void) {
     return devices;
 }
 int AWMacHub(void) {return AWMacDevices().hub;}
+// The AW39 USB 2 and SuperSpeed companion hubs are siblings. A storage
+// interface can be downstream of either, including behind a second hub.
+static bool underMonitor(Entry node) {
+    Entry current=node;
+    for (int i=0;i<24;i++) {
+        Entry parent=0;
+        Status status=api.parent(current,"IOService",&parent);
+        if (i) api.releaseEntry(current);
+        if (status || !parent) return false;
+        current=parent;
+        if (usbNumber(current,"idVendor")==0x0bda) {
+            int product=usbNumber(current,"idProduct");
+            if (product==0x5409 || product==0x0409) {
+                api.releaseEntry(current);
+                return true;
+            }
+        }
+    }
+    api.releaseEntry(current);
+    return false;
+}
+int AWMacStorage(void) {
+    initAPI();
+    if (!api.numberID || !api.numberValue) return -1;
+    // USB class 8 covers mass storage, including composite devices. Also
+    // inspect block-storage ancestry for bridges with a vendor-specific class.
+    // Only consult the registry. Never open a disk or inspect its contents.
+    const char *services[]={"IOUSBHostInterface","IOUSBHostDevice","IOBlockStorageDevice"};
+    const char *classes[]={"bInterfaceClass","bDeviceClass",NULL};
+    for (int i=0;i<3;i++) {
+        Ref match=api.matching(services[i]);
+        Entry iterator=0,node=0;
+        if (!match || api.list(0,match,&iterator)!=0 || !iterator) return -1;
+        bool found=false;
+        while (!found && (node=api.next(iterator))) {
+            found=(!classes[i] || usbNumber(node,classes[i])==8) && underMonitor(node);
+            api.releaseEntry(node);
+        }
+        api.releaseEntry(iterator);
+        if (found) return 1;
+    }
+    return 0;
+}
 static bool connectPanel(Sink *out) {
     initAPI();
     reason="This Mac does not expose Apple silicon display control. Use the monitor's USB Switch to return the hub.";
@@ -177,13 +220,16 @@ static bool readPanel(void *unused,AWState *out) {
     api.release(s.av);
     return ok;
 }
-static int sendUSB(int (*probe)(void),bool (*valid)(void *),void *context) {
+static int sendUSB(int was,int (*probe)(void),bool (*valid)(void *),void *context) {
     Sink s={0};
     if (!connectPanel(&s)) return 0;
     uint16_t mapping=0,action=AW_USB_TOGGLE;
     int result=0;
     if (request(s,AW_USB_SWITCH,false,&mapping)) {
-        if (valid && (!probe || probe()!=1 || !valid(context))) result=-1;
+        int storage=was==1 ? AWMacStorage() : 0;
+        if (was<0 || !probe || storage<0) result=AW_SKIP_UNKNOWN;
+        else if (storage>0) result=AW_SKIP_DRIVE;
+        else if (probe()!=was || (valid && (was!=1 || !valid(context)))) result=AW_SKIP_CHANGED;
         else result=request(s,AW_USB_SWITCH,true,&action);
     }
     api.release(s.av);
@@ -195,7 +241,7 @@ static bool setPanel(void *unused,uint8_t code,uint16_t value) {
         (code==AW_VIDEO_SWAP && value!=AW_SWAP_PAIR) ||
         (code==AW_USB_SWITCH && value!=AW_USB_TOGGLE) ||
         (code==AW_PRIMARY && !AWKnownPort(value)) || (code==AW_MODE && !AWCount(value))) return false;
-    if (code==AW_USB_SWITCH) return sendUSB(NULL,NULL,NULL)==1;
+    if (code==AW_USB_SWITCH) return sendUSB(AWMacHub(),AWMacHub,NULL,NULL)==1;
     Sink s={0};
     if (!connectPanel(&s)) return false;
     bool ok=request(s,code,true,&value);

@@ -14,31 +14,52 @@ static struct {
     uint8_t last;
     uint16_t mapping;
     bool usbSearch,hasHub,duplicate,refuseUSB,keyboard,mouse;
+    bool interfaces,blocks,scanFailure;
+    int storage,entries;
+    int32_t hubProduct;
     AWState state;
     unsigned char handles[5];
 } sim;
 
 static Ref matching(const char *className) {
     sim.usbSearch=!strcmp(className,"IOUSBHostDevice");
-    assert(sim.usbSearch || !strcmp(className,"DCPAVServiceProxy"));
+    sim.interfaces=!strcmp(className,"IOUSBHostInterface");
+    sim.blocks=!strcmp(className,"IOBlockStorageDevice");
+    assert(sim.usbSearch || sim.interfaces || sim.blocks || !strcmp(className,"DCPAVServiceProxy"));
     return &sim;
 }
 static Status list(Entry port,Ref match,Entry *iterator) {
     assert(!port && match==&sim);
+    if (sim.scanFailure && sim.interfaces) return 1;
     sim.cursor=0;
     *iterator=1000;
+    sim.entries++;
     return 0;
 }
 static Entry next(Entry iterator) {
     assert(iterator==1000);
-    return ++sim.cursor<=sim.count ? sim.cursor : 0;
+    if (++sim.cursor>(sim.blocks ? (Entry)(sim.storage==3) : sim.count)) return 0;
+    sim.entries++;
+    return sim.cursor;
 }
-static Status releaseEntry(Entry entry) { assert(entry>0); return 0; }
+static Status releaseEntry(Entry entry) { assert(entry>0); assert(sim.entries>0); sim.entries--; return 0; }
 static Status parent(Entry node,const char *plane,Entry *out) {
-    assert(!strcmp(plane,"IOService")); *out=node+100; return 0;
+    assert(!strcmp(plane,"IOService"));
+    if (node>=200) return 1;
+    *out=node+100; sim.entries++; return 0;
 }
 static Ref property(Entry node,Ref key,const void *allocator,uint32_t flags) {
     assert(!allocator && flags==0);
+    if (sim.usbSearch || sim.interfaces || sim.blocks) {
+        static int32_t realtek=0x0bda,other=0x1234,mass=8,hid=3;
+        if (node>=100) {
+            if (!strcmp(key,"idVendor")) return node>=200?&realtek:&other;
+            assert(!strcmp(key,"idProduct"));
+            return &sim.hubProduct;
+        }
+        if (!strcmp(key,"bInterfaceClass")) return sim.storage==1 && node==2?&mass:&hid;
+        if (!strcmp(key,"bDeviceClass")) return sim.storage==2 && node==2?&mass:&hid;
+    }
     if (sim.usbSearch) {
         static int32_t vendor=0x187c,product=0x1021,other=0x1020;
         static int32_t logi=0x046d,g915=0xc547,razer=0x1532,basilisk=0x00b9;
@@ -140,7 +161,7 @@ int main(void) {
     AWTransport io=AWMacTransport();
     AWState state;
     assert(!AWRead(io,&state));
-    assert(AWMacHub()==-1 && AWMacDevices().keyboard==-1 && AWMacDevices().mouse==-1);
+    assert(AWMacHub()==-1 && AWMacStorage()==-1 && AWMacDevices().keyboard==-1 && AWMacDevices().mouse==-1);
     assert(strstr(AWConnectionHint(),"Apple silicon"));
     api=(AVBindings){matching,list,next,releaseEntry,parent,property,create,receive,send,
         mockString,typeID,stringID,compare,release,true,stringID,numberValue};
@@ -179,6 +200,26 @@ int main(void) {
         sim.mapping=0x1500;
         sim.state=(AWState){AW_STACKR,0x1b0f,0x6e5b};
         AWState before=sim.state;
+        int checks=0;
+        for (sim.storage=1;sim.storage<=3;sim.storage++) {
+            sim.hubProduct=0x1234;
+            assert(AWMacStorage()==0 && !sim.entries);
+            for (int fast=0;fast<2;fast++) {
+                sim.hubProduct=fast ? 0x0409 : 0x5409;
+                assert(AWMacStorage()==1 && !sim.entries);
+                assert(AWUSBHandoff(io,AWMacHub,&state)==AW_USB_STORAGE);
+                assert(AWUSBAtEdge(io,AWMacHub,&state,&before,stillAtEdge,&checks)==AW_USB_STORAGE);
+                assert(!setPanel(NULL,AW_USB_SWITCH,AW_USB_TOGGLE));
+                assert(AWMatches(before,state) && sim.hasHub && sim.set==usbStart && !sim.entries);
+            }
+        }
+        sim.storage=0;
+        sim.scanFailure=true;
+        assert(AWUSBHandoff(io,AWMacHub,&state)==AW_USB_UNCHECKED);
+        assert(AWUSBAtEdge(io,AWMacHub,&state,&before,stillAtEdge,&checks)==AW_USB_UNCHECKED);
+        assert(sim.hasHub && sim.set==usbStart && !sim.entries);
+        sim.scanFailure=false;
+        assert(AWMacStorage()==0);
         assert(AWUSBHandoff(io,AWMacHub,&state)==AW_USB_RELEASED && !sim.hasHub && sim.set==usbStart+1);
         assert(AWMatches(before,state) && sim.mapping==0x1500);
         assert(AWUSBHandoff(io,AWMacHub,&state)==AW_USB_RECEIVED && sim.hasHub && sim.set==usbStart+2);
@@ -189,7 +230,7 @@ int main(void) {
         assert(!setPanel(NULL,0xe7,0xff00) && sim.set==usbStart+3);
         sim.unsupported=0;
         assert(!setPanel(NULL,0xe7,0xff01) && !setPanel(NULL,0xe7,0x1500) && sim.set==usbStart+3);
-        int checks=0;
+        checks=0;
         assert(AWUSBAtEdge(io,AWMacHub,&state,&before,turnBack,&checks)==AW_USB_CANCELLED);
         assert(checks==2 && sim.set==usbStart+3 && sim.hasHub);
         checks=0;
@@ -201,8 +242,8 @@ int main(void) {
     }
     int writes=sim.set;
     assert(!setPanel(NULL,0x10,0x2a) && !setPanel(NULL,0xe9,0x39) && !setPanel(NULL,0x60,0x10));
-    assert(sim.set==writes && sim.opened==sim.closed);
-    printf("PASS: mock Apple transport, two I2C routes, %d GETs, %d SETs, USB hub and toggle, identity and port checks, recovery, %d balanced handles\n",
+    assert(sim.set==writes && sim.opened==sim.closed && !sim.entries);
+    printf("PASS: mock Apple transport, two I2C routes, %d GETs, %d SETs, USB storage guards, hub and toggle, identity and port checks, recovery, %d balanced handles\n",
         sim.get,sim.set,sim.closed);
     return 0;
 }

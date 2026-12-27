@@ -25,6 +25,7 @@ namespace AwSwitch
         private bool busy, connected, quitting, pendingFull;
         private bool usbBusy;
         private Func<bool?> probeHub=WindowsHub.IsHere;
+        private Func<string> storageWarning=()=>null;
         private Func<string> describeHub=WindowsHub.Describe;
         private Func<bool> heldKeys=UsbPressed;
         private int pendingStartupSlot = -1;
@@ -308,12 +309,14 @@ namespace AwSwitch
                         if (usbBusy) ShowFollowNotice(false);
                     }));
                 };
-                var result=await Task.Run(()=>UsbHandoff.Run(panel,probeHub,expected,stillAtEdge,sent));
+                var result=await Task.Run(()=>UsbHandoff.Run(panel,probeHub,expected,stillAtEdge,sent,storageWarning));
                 State(result.State);
                 ObserveTransfer(result,expected!=null);
                 if (notice!=null && !result.Verified) notice.Dismiss();
                 if (expected!=null && !result.Verified && !result.Cancelled) PauseFollowing();
-                Note(result.Message,!result.Verified && !result.Cancelled);
+                if (expected!=null && result.BlockedByStorage)
+                    ShowFollowNotice(false,result.Message==WindowsHub.Drive ? "Drive on AW39" : "Check USB");
+                Note(result.Message,result.BlockedByStorage || (!result.Verified && !result.Cancelled));
             } catch(Exception e) { if (expected!=null) PauseFollowing(); State(null); Note(e.Message,true); }
             finally { usbBusy=false; End(); }
         }

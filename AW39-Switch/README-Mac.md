@@ -1,6 +1,6 @@
-# AW39 Switch 2.5.0 for Mac
+# AW39 Switch 2.5.1 for Mac
 
-**Updating from 2.4.1** — Quit the old AW39 Switch app. Unzip the new Mac release, replace the previous app and open the new copy. The same preferences are reused. Confirm **Follow mouse** is on. Keep the current picture in place.
+**Updating** — Quit the old AW39 Switch app. Unzip the new Mac release, replace the previous app and open the new copy. The same preferences are reused. Confirm **Follow mouse** is on. Keep the current picture in place.
 
 Run this copy on the Mac when you present from Teams on the Mac. It combines monitor presets and the ShareFrame controls in two tabs. The app starts with a local sample. It does not record a movie, capture audio, send anything to a meeting, or transfer pictures between computers.
 
@@ -26,6 +26,8 @@ With the Mac on the left and Windows on the right, leave both pictures as they a
 Move left from inside the Windows pane through the middle of the divider. Wait for the receivers to reconnect. Use the Mac’s own trackpad to approve known accessories if asked. To return to Windows, move right from inside the Mac pane. The app ignores drags, held modifiers and the outer tenth at each end of the edge. For a small Mac inset over Windows, mark the inset on Windows first and return via the middle of any inset edge.
 
 The app starts checking the monitor on crossing. A quick move onto the laptop display can still trigger the transfer. Reversing into the Mac pane before the USB request cancels it. A short notice shows the requested destination or the arrival of the hub. The app suppresses these notices during ShareFrame capture and presentation.
+
+**Drive on AW39** means the Mac detected storage on a monitor hub and skipped the handoff. Eject the drive in Finder, disconnect it from the monitor, then move back inside your pane and cross again. Follow mouse stays enabled. No request is queued. Keep drives plugged directly into a computer. The local check cannot see devices on Windows, detect every adapter or prevent the monitor controls and layout changes from moving the hub.
 
 The two apps check their own local pointers and USB devices. No keystrokes or pointer coordinates travel over the network. The pointer lands near the middle of the receiving edge. A short pause is normal while the hub reconnects. Full screen and unrelated layouts leave the feature idle. Use the Mac trackpad and **Switch USB** in the menu bar for a manual transfer. If the Mac cannot reach the AW39 over DDC/CI, use the joystick and **PIP/PBP → USB Switch** in the split. [Dell’s KVM instructions](https://dl.dell.com/content/manual37488095-alienware-39-5k-oled-gaming-monitor-aw3926qw-user-s-guide.pdf?language=en-us#page=57)
 

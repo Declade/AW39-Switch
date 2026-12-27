@@ -277,7 +277,7 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
     _noticeTicket++;
     [_notice orderOut:nil];
 }
-- (void)showNotice:(BOOL)local {
+- (void)showNotice:(BOOL)local warning:(NSString*)warning {
     if (!_following || !_awScreen || _suspended || _quitting || _stopped || [_host presenting]) return;
     NSRect screen=_awScreen.frame;
     if (screen.size.width<220 || screen.size.height<160) return;
@@ -296,7 +296,7 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
         _noticeLabel.alignment=NSTextAlignmentCenter;
         SFPlace(_noticeLabel,5,11,190,20);
     }
-    _noticeLabel.stringValue=local?@"USB on Mac":@"Switching to Windows…";
+    _noticeLabel.stringValue=warning?warning:(local?@"USB on Mac":@"Switching to Windows…");
     _noticeLabel.textColor=local?[NSColor colorWithSRGBRed:.46 green:.89 blue:.82 alpha:1]:[NSColor whiteColor];
     [_notice setFrame:box display:YES];
     [_notice orderFrontRegardless];
@@ -501,6 +501,7 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
     _status.stringValue=@"Looking for an AW3926QW on this Mac…";
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT,0), ^{
         AWUSBDevices usb=AWMacDevices();
+        int storage=usb.hub==1?AWMacStorage():0;
         AWState state={0};
         BOOL found=AWRead(AWMacTransport(),&state);
         const char *reason=AWConnectionHint();
@@ -509,6 +510,8 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
             if (found) self->_last=state;
             NSString *detail=!found ? [NSString stringWithFormat:@"%s",reason] :
                 AWHome(state)!=AW_USB ? @"Use the work Mac on USB-C to move the hub." :
+                usb.hub<0 || storage<0 ? @"Could not check the monitor hub for storage. Check USB and try again." :
+                storage>0 ? @"USB switch paused. Eject and disconnect storage from the monitor first." :
                 !usb.hub ? @"If you expect USB here, unlock this Mac and approve the known accessories." :
                 !AWUSBReady(state) ? @"USB Switch needs an active split with DisplayPort and USB-C." :
                 @"Follow mouse moves the USB hub at the divider. Eject USB drives first.";
@@ -587,7 +590,7 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
                     p.x>=36 && p.x<f.size.width-36 && p.y>=36 && p.y<f.size.height-36;
                 if (!moving) [self landPointer:NO];
                 else self->_status.stringValue=@"The AW39 hub is on this Mac.";
-                [self showNotice:YES];
+                [self showNotice:YES warning:nil];
             }
             if (!valid) self->_status.stringValue=@"The Mac received USB but the display did not reply. Check display and USB.";
         });
@@ -653,6 +656,8 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
             if (self->_known) self->_last=state;
             NSString *message;
             switch (result) {
+                case AW_USB_STORAGE: message=@"USB switch paused. Eject and unplug storage from the AW39, then try again.";break;
+                case AW_USB_UNCHECKED: message=@"USB switch paused. Could not check the hub for storage. Check USB and try again.";break;
                 case AW_USB_CANCELLED: message=@"USB stayed put. Cross the divider again when ready.";break;
                 case AW_USB_RECEIVED: message=@"This Mac received the AW39 hub. Picture unchanged."; break;
                 case AW_USB_RELEASED: message=@"This Mac released the AW39 hub. Check the mouse on Windows. Picture unchanged."; break;
@@ -664,7 +669,8 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
                 case AW_USB_REJECTED: message=@"USB Switch was not confirmed. No retry was sent. Check DDC/CI or use PIP/PBP → USB Switch."; break;
                 case AW_USB_UNVERIFIED: message=@"Picture unchanged. USB movement could not be verified. Check the receivers or use PIP/PBP → USB Switch."; break;
             }
-            if (automatic && result!=AW_USB_RELEASED && result!=AW_USB_CANCELLED &&
+            BOOL blocked=result==AW_USB_STORAGE || result==AW_USB_UNCHECKED;
+            if (automatic && !blocked && result!=AW_USB_RELEASED && result!=AW_USB_CANCELLED &&
                 result!=AW_USB_OFFLINE && result!=AW_USB_NEEDS_SPLIT) {
                 self->_following=NO;self->_followTicket++;
                 [NSUserDefaults.standardUserDefaults setInteger:0 forKey:@"AW39.followMouse"];
@@ -682,6 +688,8 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
             }
             self->_status.stringValue=message;
             [self finishOperation];
+            if (automatic && blocked)
+                [self showNotice:NO warning:result==AW_USB_STORAGE?@"Drive on AW39":@"Check USB"];
         });
     });
 }
@@ -694,7 +702,7 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
     if (automatic) {
         double started=_requestedAt;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,450*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-            if (self->_automatic && self->_usbBusy && started==self->_requestedAt) [self showNotice:NO];
+            if (self->_automatic && self->_usbBusy && started==self->_requestedAt) [self showNotice:NO warning:nil];
         });
     }
     [self update];

@@ -355,6 +355,33 @@ internal static class SwitchTests
             Refuses(()=>m.Supported.ValidateWrite(Feature.Usb,0xFF00),"USB Switch");
         }
         m.Supported=new Features(EmulatedPanel.List);
+        var hubs=new HashSet<uint>{2,3};
+        uint[] parents={0,0,1,1,2,3,5,1};
+        Func<uint,uint> parent=n=>parents[n];
+        Check(WindowsHub.OnHub(4,hubs,parent) && WindowsHub.OnHub(5,hubs,parent) &&
+            WindowsHub.OnHub(6,hubs,parent) && !WindowsHub.OnHub(7,hubs,parent),
+            "USB 2, SuperSpeed and nested monitor ports exclude a directly connected disk");
+        Check(WindowsHub.CheckDevice("disk","UASPStor",null)==WindowsHub.Drive &&
+            WindowsHub.CheckDevice("disk","usbstor",null)==WindowsHub.Drive &&
+            WindowsHub.CheckDevice("composite","other","USB\\Class_03\0USB\\Class_08&SubClass_06&Prot_50")==WindowsHub.Drive &&
+            WindowsHub.CheckDevice("adapter",null,@"USB\DevClass_08")==WindowsHub.Drive,"mass storage driver and interface detection");
+        Check(WindowsHub.CheckDevice("mouse","HidUsb",@"USB\Class_03")==null &&
+            WindowsHub.CheckDevice(@"USB\VID_1234&PID_1234&LAMPARRAY\0",null,"")==null &&
+            WindowsHub.CheckDevice("unknown",null,"")==WindowsHub.Unknown,"lighting child nodes, HID and incomplete storage check");
+        foreach (string warning in new[]{WindowsHub.Drive,WindowsHub.Unknown}) {
+            foreach (bool automatic in new[]{false,true}) {
+                bool sent=false;
+                var res=UsbHandoff.Run(m,probe,automatic?m.Current:null,()=>true,()=>sent=true,()=>warning);
+                Check(res.Cancelled && res.BlockedByStorage && !res.Verified && res.Message==warning &&
+                    !sent && m.Calls.Count==0 && m.Hub && res.State.Matches(m.Current),"no write or outgoing notice with storage");
+            }
+        }
+        int samples=0;
+        Check(UsbHandoff.Run(m,()=>++samples==1,m.Current,()=>true,null,()=>null).Cancelled &&
+            m.Calls.Count==0,"hub ownership changed during storage scan");
+        int edgeChecks=0;
+        Check(UsbHandoff.Run(m,probe,m.Current,()=>++edgeChecks==1,null,()=>null).Cancelled &&
+            m.Calls.Count==0,"pointer moved back during storage scan");
         foreach (var invalid in new[]{0,1,255,0x1500,0xFF01,0xFF02,0xFF04,0x1FF00})
             Refuses(()=>m.Supported.ValidateWrite(Feature.Usb,invalid),"USB Switch");
         foreach (Layout mode in Layouts.Choices) {

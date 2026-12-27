@@ -6,7 +6,7 @@ Use a mouse and keyboard on both sides of an Alienware AW3926QW split. The monit
 
 ## Set up the work Mac
 
-**Upgrading to 2.5.0** — Quit the old Mac copy before opening the new app. Upgrade both computers to get the quicker divider checks in both directions. The saved layout and Follow mouse preference stay on each computer.
+**Upgrading to 2.5.1** — Quit the old Mac copy before opening the new app. Upgrade both computers for quicker divider checks and local USB storage detection. The saved layout and Follow mouse preference stay on each computer.
 
 1. On an Apple silicon Mac running macOS 14 or newer, download **AW39-Switch-Mac.zip** above. If you use the release page, expand **Assets** and select that file. The two source archives are for developers.
 2. Unzip the file in Finder. Open **AW39 Switch.app** if your organization permits it. The app is ad hoc signed and has no Apple notarization. If your Mac blocks it, use the approved software review process.
@@ -27,6 +27,8 @@ Use a mouse and keyboard on both sides of an Alienware AW3926QW split. The monit
 - For manual recovery, use **Switch USB** in the app or **PIP/PBP → USB Switch** on the monitor. **Video Swap** changes the picture.
 
 The app starts checking the monitor as soon as the pointer crosses the edge. A short notice shows which computer is receiving the hub. These notices stay hidden while the app’s presentation tools are in use. The physical USB connection can still take several seconds. The live split test verified both receivers on the Mac and their return to Windows. The new gesture detection was tested in simulation.
+
+**Drive on AW39** means the app detected storage on the monitor and skipped the handoff. Safely eject and disconnect the drive, then cross again. Keep drives connected directly to your computer. An app can only check devices visible on its own computer. Switching via the monitor controls or changing layouts can also disconnect devices.
 
 ## Layouts and Teams
 

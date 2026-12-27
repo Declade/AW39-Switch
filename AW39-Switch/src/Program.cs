@@ -10,8 +10,8 @@ using System.Windows.Threading;
 [assembly: AssemblyTitle("AW39 Switch")]
 [assembly: AssemblyDescription("Alienware AW3926QW layouts and ShareFrame presentation controls")]
 [assembly: AssemblyProduct("AW39 Switch")]
-[assembly: AssemblyVersion("2.5.0.0")]
-[assembly: AssemblyFileVersion("2.5.0.0")]
+[assembly: AssemblyVersion("2.5.1.0")]
+[assembly: AssemblyFileVersion("2.5.1.0")]
 
 namespace AwSwitch
 {
@@ -59,7 +59,7 @@ namespace AwSwitch
                         Console.WriteLine("AW3926QW  "+state.Description().Replace("·","|")+"  "+state.Raw());
                         if (command=="usb-status") {
                             if (display.Supported.UsbSwitch) Console.WriteLine("USB association register E7={0:X4} (not the current owner)",display.ReadUsb());
-                            Console.WriteLine(UsbHandoff.Blocked(state,display.Supported) ?? "Ready for a USB-only request. Eject drives attached to the monitor first.");
+                            Console.WriteLine(UsbHandoff.Blocked(state,display.Supported) ?? "Compatible split. Keep USB drives off the monitor before switching.");
                         }
                         return 0;
                     } catch(Exception e) { Console.Error.WriteLine(e.Message); return 1; }

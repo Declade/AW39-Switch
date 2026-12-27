@@ -706,6 +706,7 @@ int main(int argc, const char *argv[]) {
                 AWUSBDevices usb=AWMacDevices();
                 printf("On Mac: AW39 USB %s, Logitech G915 %s, Razer Basilisk %s\n",
                     usbLabel(usb.hub),usbLabel(usb.keyboard),usbLabel(usb.mouse));
+                if (usb.hub==1) printf("USB storage on the monitor: %s\n",usbLabel(AWMacStorage()));
             }
             AWState s={0};
             if (!AWRead(AWMacTransport(),&s)) { fprintf(stderr,"%s\n",AWConnectionHint()); return 1; }
@@ -714,7 +715,7 @@ int main(int argc, const char *argv[]) {
             if (!strcmp(argv[1],"--usb-status")) {
                 puts(!AWUSBReady(s) ? "USB Switch needs an active DisplayPort + USB-C split." :
                     AWHome(s)!=AW_USB ? "Connect the work Mac directly via USB-C." :
-                    "Ready for a USB-only request. Eject drives attached to the monitor first.");
+                    "Compatible split. Keep USB drives off the monitor before switching.");
             }
             return 0;
         }

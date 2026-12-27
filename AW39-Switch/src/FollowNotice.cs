@@ -37,12 +37,12 @@ namespace AwSwitch
             int w=Math.Min(pane.Width-16,h*5);
             return new Rectangle(pane.Left+(pane.Width-w)/2,pane.Top+h,w,h);
         }
-        internal void Present(Rectangle pane,bool local)
+        internal void Present(Rectangle pane,bool local,string warning=null)
         {
             if (pane.Height<160 || pane.Width<220) return;
             timer.Stop();
             arrived=local;
-            label=local ? "USB on Windows" : "Switching to Mac…";
+            label=warning??(local ? "USB on Windows" : "Switching to Mac…");
             Bounds=Position(pane);
             if (!WindowsCapture.SetPrivateControls(Handle,true)) {Dismiss();return;}
             if (!Visible) Show();

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
 
@@ -14,6 +15,7 @@ namespace AwSwitch
             internal PanelState State;
             internal bool Verified;
             internal bool Cancelled;
+            internal bool BlockedByStorage;
             internal bool? Local;
             internal string Message;
         }
@@ -32,7 +34,8 @@ namespace AwSwitch
             return null;
         }
 
-        internal static Result Run(IPanel panel, Func<bool?> probe,PanelState expected=null,Func<bool> stillAtEdge=null,Action sent=null)
+        internal static Result Run(IPanel panel, Func<bool?> probe,PanelState expected=null,Func<bool> stillAtEdge=null,
+            Action sent=null,Func<string> storageWarning=null)
         {
             var engine=new SwitchEngine(panel);
             PanelState before;
@@ -54,10 +57,22 @@ namespace AwSwitch
             string error=null;
             try {
                 var hardware=panel as WindowsDdc;
-                if (hardware!=null && expected!=null) {
-                    if (!hardware.WriteChecked(Feature.Usb,Toggle,()=>probe()==true && stillAtEdge()))
-                        return new Result{State=before,Cancelled=true,Message="Crossing cancelled. USB stayed where it was."};
-                } else panel.Write(Feature.Usb,Toggle);
+                if (hardware!=null) storageWarning=WindowsHub.StorageWarning;
+                string warning=null;
+                Func<bool> confirm=delegate {
+                    if (storageWarning!=null) {
+                        if (!previous.HasValue) warning=WindowsHub.Unknown;
+                        else if (previous.Value) warning=storageWarning();
+                        if (warning!=null || probe()!=previous) return false;
+                    }
+                    return expected==null || stillAtEdge();
+                };
+                // Run the storage check after the last E7 read. No drive is opened,
+                // ejected or queried for data. A cancellation never retries a toggle.
+                bool allowed=hardware!=null ? hardware.WriteChecked(Feature.Usb,Toggle,confirm) : confirm();
+                if (!allowed) return new Result{State=before,Cancelled=true,BlockedByStorage=warning!=null,
+                    Message=warning??"USB stayed put. Check the hub and cross again."};
+                if (hardware==null) panel.Write(Feature.Usb,Toggle);
             }
             catch (InvalidOperationException e) { error=e.Message; }
             if (error==null && sent!=null) sent();
@@ -101,6 +116,14 @@ namespace AwSwitch
         private static extern uint CM_Locate_DevNode(out uint node,string id,uint flags);
         [DllImport("cfgmgr32.dll")]
         private static extern uint CM_Get_Parent(out uint parent,uint node,uint flags);
+        [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode)]
+        private static extern uint CM_Get_DevNode_Registry_Property(uint node,uint property,out uint type,
+            [Out] char[] buffer,ref uint bytes,uint flags);
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PropertyKey {internal Guid format; internal uint id;}
+        [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode)]
+        private static extern uint CM_Get_DevNode_Property(uint node,ref PropertyKey property,out uint type,
+            out Guid value,ref uint bytes,uint flags);
 
         private const string Marker=@"USB\VID_187C&PID_1021\";
         private static string[] Present()
@@ -123,6 +146,80 @@ namespace AwSwitch
         {
             uint node,parent;
             return CM_Locate_DevNode(out node,id,0)==0 && CM_Get_Parent(out parent,node,0)==0 ? parent : 0;
+        }
+        internal const string Unknown="USB switch paused. Could not check the monitor hub for storage. Check USB and try again.";
+        internal const string Drive="USB switch paused. Safely eject and unplug storage from the AW39, then try again.";
+        private static Guid Container(uint node)
+        {
+            var property=new PropertyKey{format=new Guid("8c7ed206-3f8a-4827-b3ab-ae9e1faefc6c"),id=2};
+            uint type,bytes=16;
+            Guid value;
+            return CM_Get_DevNode_Property(node,ref property,out type,out value,ref bytes,0)==0 &&
+                type==13 && bytes==16 ? value : Guid.Empty; // DEVPKEY_Device_ContainerId
+        }
+        private static string Property(uint node,uint key)
+        {
+            var buffer=new char[2048];
+            uint type,bytes=(uint)buffer.Length*2;
+            if (CM_Get_DevNode_Registry_Property(node,key,out type,buffer,ref bytes,0)!=0 ||
+                (type!=1 && type!=7) || bytes<2) return null;
+            return new string(buffer,0,(int)bytes/2).TrimEnd('\0');
+        }
+        internal static string CheckDevice(string id,string service,string compatible)
+        {
+            if (String.Equals(service,"USBSTOR",StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(service,"UASPStor",StringComparison.OrdinalIgnoreCase)) return Drive;
+            // Windows creates child nodes without a USB class for the RGB
+            // lights on some receivers. Their real USB interfaces still count.
+            if (String.IsNullOrEmpty(compatible))
+                return id.IndexOf(@"&LAMPARRAY\",StringComparison.OrdinalIgnoreCase)>=0 ? null : Unknown;
+            return compatible.Split('\0').Any(v=>v.StartsWith(@"USB\Class_08",StringComparison.OrdinalIgnoreCase)
+                || v.StartsWith(@"USB\DevClass_08",StringComparison.OrdinalIgnoreCase)) ? Drive : null;
+        }
+        internal static bool OnHub(uint node,HashSet<uint> hubs,Func<uint,uint> parent)
+        {
+            for (int i=0;i<16 && node!=0;i++) {
+                node=parent(node);
+                if (hubs.Contains(node)) return true;
+            }
+            return false;
+        }
+        private static uint ParentNode(uint node)
+        {
+            uint parent;
+            return CM_Get_Parent(out parent,node,0)==0 ? parent : 0;
+        }
+        internal static string StorageWarning()
+        {
+            string[] ids=Present();
+            if (ids==null) return Unknown;
+            var markers=ids.Where(id=>id.StartsWith(Marker,StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (markers.Length!=1) return Unknown;
+            uint hub=ParentOf(markers[0]);
+            if (hub==0) return Unknown;
+            // The marker and receivers are on USB 2. A drive can be on the
+            // separate SuperSpeed hub in the same physical device container.
+            Guid group=Container(hub);
+            var hubs=new HashSet<uint>{hub};
+            var nodes=new Dictionary<uint,string>();
+            foreach (string id in ids) {
+                if (!id.StartsWith(@"USB\VID_",StringComparison.OrdinalIgnoreCase)) continue;
+                uint node;
+                if (CM_Locate_DevNode(out node,id,0)!=0) return Unknown;
+                if (id.StartsWith(@"USB\VID_0BDA&PID_0409\",StringComparison.OrdinalIgnoreCase)) {
+                    Guid peer=Container(node);
+                    if (group==Guid.Empty || peer==Guid.Empty || peer==group) hubs.Add(node);
+                }
+                nodes[node]=id;
+            }
+            string issue=null;
+            foreach (uint node in nodes.Keys) {
+                if (!OnHub(node,hubs,ParentNode)) continue;
+                string warning=CheckDevice(nodes[node],Property(node,5),Property(node,3)); // Service and CompatibleIDs
+                if (warning==Drive) return Drive;
+                if (warning!=null) issue=warning;
+            }
+            return issue;
         }
         private static string Receiver(string[] ids,string prefix,uint hub)
         {
@@ -148,7 +245,8 @@ namespace AwSwitch
             uint hub=marker.Length==1 ? ParentOf(marker[0]) : 0;
             if (hub==0) return "The monitor hub could not be identified unambiguously.";
             return "Windows sees the AW39 hub. Logitech G915 "+Receiver(ids,@"USB\VID_046D&PID_C547\",hub)+
-                ". Razer Basilisk "+Receiver(ids,@"USB\VID_1532&PID_00B9\",hub)+".";
+                ". Razer Basilisk "+Receiver(ids,@"USB\VID_1532&PID_00B9\",hub)+". "+
+                (StorageWarning()??"No USB storage detected on this hub.");
         }
     }
 }

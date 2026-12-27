@@ -121,8 +121,22 @@ namespace AwSwitch
             FollowTick();
             Verify(owner==true && route.Side==BorderSide.Left && moves==0,"initial hub detection never moves the pointer");
             Verify(bounds.Contains(FollowNotice.Position(bounds)),"USB acknowledgement inside Windows pane");
+            storageWarning=()=>WindowsHub.Drive;
             await Task.Delay(360);
             FollowTick();
+            pos.X=230;
+            FollowTick();
+            await Idle();
+            Verify(settings.FollowMouse && store.Load().FollowMouse && device.Hub && moves==0 && !device.Calls.Any() &&
+                Get<TextBlock>("Feedback").Text==WindowsHub.Drive,"storage blocks a crossing without disabling Follow mouse");
+            SimulateClick("UsbSwitch"); await Idle();
+            Verify(device.Hub && !device.Calls.Any() && Get<TextBlock>("Feedback").Text==WindowsHub.Drive,
+                "storage also blocks manual departure");
+            storageWarning=()=>null;
+            await Task.Delay(360);
+            FollowTick();
+            Verify(!busy && !device.Calls.Any(),"unplugging storage cannot trigger a delayed handoff");
+            pos.X=1850;FollowTick();
             pos.X=230; // From the AW39 directly across most of the ASUS.
             FollowTick();
             await Idle();
