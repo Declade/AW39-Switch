@@ -1,0 +1,6 @@
+.build/
+Shortcuts/
+__pycache__/
+Diagnostics/
+Verification.md
+SHA256SUMS.txt
