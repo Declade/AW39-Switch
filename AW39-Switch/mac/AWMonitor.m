@@ -127,6 +127,15 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
 }
 @end
 
+@interface AWNoticeView : NSView
+@end
+@implementation AWNoticeView
+- (void)drawRect:(NSRect)dirty {
+    [[NSColor colorWithSRGBRed:.082 green:.106 blue:.141 alpha:1] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:20 yRadius:20] fill];
+}
+@end
+
 @implementation AWMonitor {
     __weak id<AWHost> _host;
     NSView *_root,*_panel;
@@ -138,10 +147,14 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
     NSMenuItem *_menu[7],*_followItem;
     NSButton *_follow;
     NSScreen *_awScreen;
+    id _followActivity;
+    NSWindow *_notice;
+    NSTextField *_noticeLabel;
+    NSUInteger _noticeTicket;
     BOOL _following,_suspended,_stopped,_automatic;
-    int _owner,_presentReads;
+    int _owner,_reconnectReads;
     NSUInteger _followTicket,_screenRevision,_requestRevision;
-    double _nextProbe,_refreshAfter;
+    double _nextProbe,_refreshAfter,_requestedAt;
     AWCrossing _crossing;
     AWTile *_tiles[3];
     AWProfile _stored[4],_draft[4],_testProfile;
@@ -260,7 +273,53 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
     SFPlace(_apply,width-169,height-56,151,40);
     [self update];
 }
+- (void)hideNotice {
+    _noticeTicket++;
+    [_notice orderOut:nil];
+}
+- (void)showNotice:(BOOL)local {
+    if (!_following || !_awScreen || _suspended || _quitting || _stopped || [_host presenting]) return;
+    NSRect screen=_awScreen.frame;
+    if (screen.size.width<220 || screen.size.height<160) return;
+    NSRect box=NSMakeRect(screen.origin.x+round((screen.size.width-200)/2),
+                          screen.origin.y+screen.size.height-80,200,40);
+    if (!_notice) {
+        _notice=[[NSWindow alloc] initWithContentRect:box styleMask:NSWindowStyleMaskBorderless
+            backing:NSBackingStoreBuffered defer:NO];
+        _notice.releasedWhenClosed=NO;_notice.opaque=NO;_notice.ignoresMouseEvents=YES;
+        _notice.backgroundColor=[NSColor clearColor];_notice.hasShadow=NO;
+        _notice.level=NSStatusWindowLevel;
+        _notice.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces |
+            NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
+        _notice.contentView=[AWNoticeView new];
+        _noticeLabel=SFText(_notice.contentView,@"",13,NSFontWeightSemibold);
+        _noticeLabel.alignment=NSTextAlignmentCenter;
+        SFPlace(_noticeLabel,5,11,190,20);
+    }
+    _noticeLabel.stringValue=local?@"USB on Mac":@"Switching to Windows…";
+    _noticeLabel.textColor=local?[NSColor colorWithSRGBRed:.46 green:.89 blue:.82 alpha:1]:[NSColor whiteColor];
+    [_notice setFrame:box display:YES];
+    [_notice orderFrontRegardless];
+    NSUInteger ticket=++_noticeTicket;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((local?.95:3.2)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        if (ticket==self->_noticeTicket) [self hideNotice];
+    });
+}
+- (void)updateFollowActivity {
+    // Keep the edge sampler responsive when minimized, without preventing
+    // display or computer sleep. Release the activity outside supported splits.
+    BOOL tracking=_following && !_stopped && !_quitting && !_suspended &&
+        _known && _awScreen && AWMacBorder(_last).side!=AW_EDGE_NONE;
+    if (tracking && !_followActivity)
+        _followActivity=[NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
+            reason:@"Follow the mouse across the AW39 divider"];
+    else if (!tracking && _followActivity) {
+        [NSProcessInfo.processInfo endActivity:_followActivity];
+        _followActivity=nil;
+    }
+}
 - (void)update {
+    [self updateFollowActivity];
     AWProfile p=_testing?_testProfile:_draft[_current];
     BOOL unlocked=!_busy&&!_testing;
     for (int i=0;i<4;i++) {
@@ -406,6 +465,8 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
 - (void)stop {
     _trialID++;
     _stopped=YES;_followTicket++;
+    [self hideNotice];
+    [self updateFollowActivity];
     for (int i=0;i<6;i++) {
         if (_hot[i]) UnregisterEventHotKey(_hot[i]);
         _hot[i]=NULL;
@@ -416,7 +477,10 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
     _busy=NO; _switching=NO; _usbBusy=NO;
     _automatic=NO;
     _awScreen=_following?alienwareScreen():nil;
-    AWResetCrossing(&_crossing,nowSeconds(),1.1);
+    AWResetCrossing(&_crossing,nowSeconds(),.32);
+    if (_known) _reconnectReads=0;
+    else if (_following && !_quitting && !_stopped && _reconnectReads<3)
+        _refreshAfter=nowSeconds()+.8*(1<<_reconnectReads++);
     [self update];
     if (_quitting) {
         if (_testing) [self revert];
@@ -456,7 +520,10 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
 }
 - (void)screenChanged {
     _screenRevision++;
+    [self hideNotice];
+    _reconnectReads=0;
     _awScreen=nil;
+    [self updateFollowActivity];
     if (_following) _refreshAfter=nowSeconds()+1.8;
     AWResetCrossing(&_crossing,nowSeconds(),1.5);
 }
@@ -465,10 +532,10 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
 - (void)toggleFollow:(id)sender {
     if (_busy || _testing || _quitting) return;
     _following=!_following;
-    _owner=-1;_presentReads=0;_nextProbe=0;_refreshAfter=0;_followTicket++;
+    _owner=-1;_reconnectReads=0;_nextProbe=0;_refreshAfter=0;_followTicket++;
     [NSUserDefaults.standardUserDefaults setInteger:_following?1:0 forKey:@"AW39.followMouse"];
     _awScreen=_following?alienwareScreen():nil;
-    AWResetCrossing(&_crossing,nowSeconds(),1.5);
+    AWResetCrossing(&_crossing,nowSeconds(),.32);
     [self update];
     if (_following) {
         _status.stringValue=@"Enable Follow mouse on Windows too. Cross the middle of the divider. Keep drives off the monitor hub.";
@@ -478,11 +545,12 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
 }
 - (BOOL)crossingIsCurrent {
     if (!_following || !_known || !_awScreen || _screenRevision!=_requestRevision ||
-        _owner!=1 || _suspended || _stopped || _quitting || mouseBusy()) return NO;
+        _owner!=1 || _suspended || _stopped || _quitting) return NO;
     NSRect frame=_awScreen.frame;
-    return AWAtBorder(AWMacBorder(_last),localPoint(frame),frame.size.width,frame.size.height);
+    return AWMaySend(AWMacBorder(_last),localPoint(frame),frame.size.width,frame.size.height,
+                     nowSeconds()-_requestedAt,mouseBusy());
 }
-- (void)landPointer {
+- (void)landPointer:(BOOL)parking {
     if (!_awScreen || _quitting || _suspended || mouseBusy() || !_known) return;
     AWBorder edge=AWMacBorder(_last);
     if (!edge.side) return;
@@ -490,7 +558,9 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
     CGRect bounds=CGDisplayBounds(screen);
     if (bounds.size.width<160 || bounds.size.height<160) return;
     AWPoint here=AWLanding(edge,bounds.size.width,bounds.size.height);
-    if (CGWarpMouseCursorPosition((CGPoint){bounds.origin.x+here.x,bounds.origin.y+here.y})==0)
+    int moved=CGWarpMouseCursorPosition((CGPoint){bounds.origin.x+here.x,bounds.origin.y+here.y});
+    if (parking) return;
+    if (moved==0)
         _status.stringValue=@"The AW39 hub is on this Mac. Cross the divider to return to Windows.";
     else _status.stringValue=@"Hub received. Move the pointer onto the AW39 to use it.";
 }
@@ -498,16 +568,27 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
     _busy=YES;
     AWState previous=_last;
     NSUInteger revision=_screenRevision;
+    AWPoint start=localPoint(_awScreen.frame);
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT,0), ^{
         AWState observed={0};
         BOOL valid=AWRead(AWMacTransport(),&observed);
-        BOOL stillHere=AWMacHub()==1;
+        int present=AWMacHub();
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_known=valid;
+            self->_owner=present;
+            self->_nextProbe=0;
             if (valid) self->_last=observed;
             [self finishOperation];
-            if (self->_following && revision==self->_screenRevision && valid && stillHere && AWMatches(previous,observed))
-                [self landPointer];
+            if (self->_following && self->_awScreen && revision==self->_screenRevision &&
+                valid && present==1 && AWMatches(previous,observed)) {
+                NSRect f=self->_awScreen.frame;
+                AWPoint p=localPoint(f);
+                BOOL moving=(fabs(p.x-start.x)>8 || fabs(p.y-start.y)>8) &&
+                    p.x>=36 && p.x<f.size.width-36 && p.y>=36 && p.y<f.size.height-36;
+                if (!moving) [self landPointer:NO];
+                else self->_status.stringValue=@"The AW39 hub is on this Mac.";
+                [self showNotice:YES];
+            }
             if (!valid) self->_status.stringValue=@"The Mac received USB but the display did not reply. Check display and USB.";
         });
     });
@@ -515,27 +596,30 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
 - (void)pointerTick:(NSUInteger)ticket {
     if (!_following || _stopped || ticket!=_followTicket || _quitting) return;
     double now=nowSeconds(),delay=.4;
-    if (_suspended || _busy || _testing) AWResetCrossing(&_crossing,now,1.1);
+    if (_suspended || _busy || _testing) {
+        AWResetCrossing(&_crossing,now,.32);
+        if (!_suspended) delay=.08;
+    }
     else if (_refreshAfter>0) {
         if (now>=_refreshAfter) {_refreshAfter=0;[self refreshConnection:nil];}
     } else if (_known && _awScreen && AWMacBorder(_last).side) {
+        delay=.08;
         if (now>=_nextProbe) {
-            _nextProbe=now+.4;
+            _nextProbe=now+(_owner==1?.35:.075);
             int present=AWMacHub();
-            if (present<0) {_presentReads=0; AWResetCrossing(&_crossing,now,1.5);}
-            else if (present!=1 || _owner!=0 || ++_presentReads>=2) {
-                _presentReads=0;
-                if (present!=_owner) {
-                    BOOL received=_owner==0 && present==1;
+            if (present<0) AWResetCrossing(&_crossing,now,.32);
+            else if (present!=_owner) {
+                AWResetCrossing(&_crossing,now,.32);
+                if (_owner==0 && present==1) [self validateArrival];
+                else {
                     _owner=present;
-                    AWResetCrossing(&_crossing,now,1.5);
+                    _nextProbe=now+.075;
                     [self update];
-                    if (received) [self validateArrival];
                 }
             }
         }
         if (_owner==1 && !_busy) {
-            delay=.020;
+            delay=.015;
             NSRect frame=_awScreen.frame;
             if (AWCross(&_crossing,AWMacBorder(_last),localPoint(frame),frame.size.width,frame.size.height,now,mouseBusy()))
                 [self beginUSB:YES];
@@ -580,11 +664,22 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
                 case AW_USB_REJECTED: message=@"USB Switch was not confirmed. No retry was sent. Check DDC/CI or use PIP/PBP → USB Switch."; break;
                 case AW_USB_UNVERIFIED: message=@"Picture unchanged. USB movement could not be verified. Check the receivers or use PIP/PBP → USB Switch."; break;
             }
-            if (automatic && result!=AW_USB_RELEASED && result!=AW_USB_CANCELLED) {
+            if (automatic && result!=AW_USB_RELEASED && result!=AW_USB_CANCELLED &&
+                result!=AW_USB_OFFLINE && result!=AW_USB_NEEDS_SPLIT) {
                 self->_following=NO;self->_followTicket++;
                 [NSUserDefaults.standardUserDefaults setInteger:0 forKey:@"AW39.followMouse"];
             }
-            if (result==AW_USB_RELEASED) self->_owner=0;
+            if (automatic && result!=AW_USB_RELEASED) [self hideNotice];
+            if (result==AW_USB_RELEASED) {
+                self->_owner=0;self->_nextProbe=0;
+                if (automatic && self->_awScreen && self->_screenRevision==self->_requestRevision) {
+                    NSRect f=self->_awScreen.frame;
+                    AWPoint p=localPoint(f);
+                    if ((p.x<0 || p.y<0 || p.x>=f.size.width || p.y>=f.size.height) &&
+                        AWAtBorder(AWMacBorder(state),p,f.size.width,f.size.height) && AWMacHub()==0)
+                        [self landPointer:YES];
+                }
+            }
             self->_status.stringValue=message;
             [self finishOperation];
         });
@@ -593,9 +688,15 @@ static NSMenuItem *entry(NSMenu *menu,NSString *name,id target,SEL action,NSInte
 - (void)switchUSB:(id)sender { [self beginUSB:NO]; }
 - (void)beginUSB:(BOOL)automatic {
     if (_busy || _testing || _quitting) return;
-    _automatic=automatic;_requestRevision=_screenRevision;
+    _automatic=automatic;_requestRevision=_screenRevision;_requestedAt=nowSeconds();
     _busy=YES; _usbBusy=YES;
-    _status.stringValue=@"Release the keys. Switching only the AW39 USB hub. Leave USB drives disconnected.";
+    _status.stringValue=automatic?@"Checking the divider and USB connection…":@"Release the keys. Switching only the AW39 USB hub. Leave USB drives disconnected.";
+    if (automatic) {
+        double started=_requestedAt;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,450*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            if (self->_automatic && self->_usbBusy && started==self->_requestedAt) [self showNotice:NO];
+        });
+    }
     [self update];
     [self waitForUSBKeys:90];
 }

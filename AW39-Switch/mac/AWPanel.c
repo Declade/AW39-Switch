@@ -83,7 +83,9 @@ AWUSBResult AWUSBAtEdge(AWTransport io,int (*probe)(void),AWState *out,const AWS
     // or invoke the video engine's recovery path.
     int was=probe ? probe() : -1;
     if (expected && (was!=1 || !atEdge || !atEdge(context))) return AW_USB_CANCELLED;
-    bool sent=io.set(io.context,AW_USB_SWITCH,AW_USB_TOGGLE);
+    int sent=expected && io.guardedUSB ? io.guardedUSB(probe,atEdge,context) :
+        io.set(io.context,AW_USB_SWITCH,AW_USB_TOGGLE);
+    if (sent<0) return AW_USB_CANCELLED;
     int stable=0;
     // The hub took ~5.7 s to disappear from the PC. Allow up to 10 s for
     // enumeration on either host without delaying a quick handoff.

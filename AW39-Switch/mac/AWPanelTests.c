@@ -89,7 +89,7 @@ static void packets(void) {
 static void usbSwitch(void) {
     AWState out;
     Fake device={.current={0,0x1b0f,0x6e5b}};
-    AWTransport io={&device,readFake,sendFake,waitNever};
+    AWTransport io={&device,readFake,sendFake,waitNever,NULL};
     assert(AWUSBHandoff(io,probe,&out)==AW_USB_NEEDS_SPLIT && !device.writes);
     device.current=(AWState){AW_EQUAL,0x1b0f,0x12};
     assert(AWUSBHandoff(io,probe,&out)==AW_USB_NEEDS_SPLIT && !device.writes);
@@ -141,9 +141,28 @@ static void pointerTests(void) {
     assert(!AWCross(&watch,right,at,1200,900,0,false));
     assert(!AWCross(&watch,right,at,1200,900,.20,false));
     assert(!AWCross(&watch,right,center,1200,900,.26,false));
-    assert(!AWCross(&watch,right,at,1200,900,.27,false));
+    assert(AWCross(&watch,right,at,1200,900,.27,false));
     assert(!AWCross(&watch,right,at,1200,900,.40,false));
-    assert(AWCross(&watch,right,external,1200,900,.45,false));
+    assert(!AWCross(&watch,right,external,1200,900,.45,false));
+    assert(AWMaySend(right,(AWPoint){2500,450},1200,900,.42,false));
+    assert(!AWMaySend(right,center,1200,900,.42,false));
+    assert(!AWMaySend(right,at,1200,900,.42,true));
+    assert(!AWMaySend(right,at,1200,900,1.3,false));
+    assert(!AWCrossedFrom(right,(AWPoint){1195,25},(AWPoint){2100,450},1200,900));
+    for (int direction=AW_EDGE_LEFT;direction<=AW_EDGE_BOTTOM;direction++) {
+        AWBorder border={direction,0,1};
+        for (int jump=0;jump<2000;jump+=29) {
+            AWCrossing sample={0};
+            AWPoint end={direction==AW_EDGE_LEFT?-jump:direction==AW_EDGE_RIGHT?1199+jump:600,
+                         direction==AW_EDGE_TOP?-jump:direction==AW_EDGE_BOTTOM?899+jump:450};
+            assert(!AWCross(&sample,border,center,1200,900,0,false));
+            assert(AWCross(&sample,border,end,1200,900,.016,false));
+            assert(AWMaySend(border,end,1200,900,.4,false));
+            assert(!AWCross(&sample,border,end,1200,900,.42,false));
+            assert(!AWCross(&sample,inset,center,1200,900,.54,false));
+            assert(AWCross(&sample,inset,end,1200,900,.56,false));
+        }
+    }
     for (int i=0;i<100;i++) assert(!AWCross(&watch,right,at,1200,900,.46+i*.025,false));
     assert(!AWCross(&watch,right,center,1200,900,3.0,false));
     assert(!AWCross(&watch,right,at,1200,900,3.1,true));
@@ -155,7 +174,7 @@ static void pointerTests(void) {
     assert(AWMacBorder((AWState){AW_STACKR,0x1b12,AW_USB|(AW_DP<<5)}).side==AW_EDGE_BOTTOM);
     AWState out;
     Fake device={.current=split};
-    AWTransport io={&device,readFake,sendFake,waitNever};
+    AWTransport io={&device,readFake,sendFake,waitNever,NULL};
     bool there=true;
     hub=0;
     assert(AWUSBAtEdge(io,probe,&out,&split,nearEdge,&there)==AW_USB_CANCELLED && !device.writes);
@@ -172,11 +191,11 @@ static void pointerTests(void) {
     device=(Fake){.current={0,0x1b0f,0x6e52}};
     AWChange applied=AWApply(io,preferred,false);
     assert(applied.result==AW_OK && AWMatches(applied.after,split) && device.writes==3);
-    printf("PASS: pointer crossing, stationarity, dwell, cooldown, hub ownership, drag safety and Mac-left preset\n");
+    printf("PASS: fast pointer crossing, corner bypass, cancellation, cooldown, ownership, drags and Mac-left preset\n");
 }
 int main(void) {
     Fake device={.current={0,0x120f,0x6f7b}};
-    AWTransport io={&device,readFake,sendFake,waitNever};
+    AWTransport io={&device,readFake,sendFake,waitNever,NULL};
     packets();
     usbSwitch();
     pointerTests();

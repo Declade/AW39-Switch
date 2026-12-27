@@ -500,6 +500,7 @@ static OSStatus hotPress(EventHandlerCallRef handler,EventRef e,void *context) {
           @"\n\nChoose a source to try again. Check Screen Recording permission if capture can’t start."]);
 }
 - (void)layoutShortcut:(int)slot { [_aw shortcut:slot]; }
+- (BOOL)presenting {return _s.open || _capture!=nil || _loading;}
 - (void)pauseForMonitor {
     if (_capture || _loading) {
         [self resetSource];

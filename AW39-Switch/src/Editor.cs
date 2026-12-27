@@ -259,14 +259,14 @@ namespace AwSwitch
                 window.Dispatcher.BeginInvoke(new Action(()=>Switch(slot,true)));
             }
         }
-        private async void Refresh(bool copy)
+        private async void Refresh(bool copy,bool keepCapabilities=false)
         {
             if (busy || Modal) return;
             Start("Reading monitor…");
             try {
                 var state=await Task.Run(()=> {
                     var d=panel as WindowsDdc;
-                    if (d!=null && !copy) d.Invalidate();
+                    if (d!=null && !copy && !keepCapabilities) d.Invalidate();
                     return engine.Status();
                 });
                 State(state);
@@ -302,8 +302,16 @@ namespace AwSwitch
                     Note("USB stayed where it was. Release the mouse buttons and modifier keys first.",expected==null);
                     return;
                 }
-                var result=await Task.Run(()=>UsbHandoff.Run(panel,probeHub,expected,stillAtEdge));
+                Action sent=null;
+                if (expected!=null) sent=delegate {
+                    if (!window.Dispatcher.HasShutdownStarted) window.Dispatcher.BeginInvoke(new Action(delegate {
+                        if (usbBusy) ShowFollowNotice(false);
+                    }));
+                };
+                var result=await Task.Run(()=>UsbHandoff.Run(panel,probeHub,expected,stillAtEdge,sent));
                 State(result.State);
+                ObserveTransfer(result,expected!=null);
+                if (notice!=null && !result.Verified) notice.Dismiss();
                 if (expected!=null && !result.Verified && !result.Cancelled) PauseFollowing();
                 Note(result.Message,!result.Verified && !result.Cancelled);
             } catch(Exception e) { if (expected!=null) PauseFollowing(); State(null); Note(e.Message,true); }

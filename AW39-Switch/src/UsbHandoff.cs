@@ -14,6 +14,7 @@ namespace AwSwitch
             internal PanelState State;
             internal bool Verified;
             internal bool Cancelled;
+            internal bool? Local;
             internal string Message;
         }
 
@@ -31,10 +32,15 @@ namespace AwSwitch
             return null;
         }
 
-        internal static Result Run(IPanel panel, Func<bool?> probe,PanelState expected=null,Func<bool> stillAtEdge=null)
+        internal static Result Run(IPanel panel, Func<bool?> probe,PanelState expected=null,Func<bool> stillAtEdge=null,Action sent=null)
         {
             var engine=new SwitchEngine(panel);
-            var before=engine.Status();
+            PanelState before;
+            try { before=engine.Status(); }
+            catch (InvalidOperationException) {
+                if (expected==null) throw;
+                return new Result{Cancelled=true,Message="No USB request sent. Rechecking the monitor connection."};
+            }
             if (expected!=null && !expected.Matches(before))
                 return new Result{ State=before, Cancelled=true, Message="Layout changed. Checked the new divider without moving USB." };
             string reason=Blocked(before,panel.Supported);
@@ -46,8 +52,15 @@ namespace AwSwitch
             // The read value of E7 is a persistent map, not the current owner.
             // Observe the monitor's USB device locally instead of guessing from E7.
             string error=null;
-            try { panel.Write(Feature.Usb,Toggle); }
+            try {
+                var hardware=panel as WindowsDdc;
+                if (hardware!=null && expected!=null) {
+                    if (!hardware.WriteChecked(Feature.Usb,Toggle,()=>probe()==true && stillAtEdge()))
+                        return new Result{State=before,Cancelled=true,Message="Crossing cancelled. USB stayed where it was."};
+                } else panel.Write(Feature.Usb,Toggle);
+            }
             catch (InvalidOperationException e) { error=e.Message; }
+            if (error==null && sent!=null) sent();
             int stable=0;
             // This AW39 took 5.7 s to disappear from Windows in a live split.
             // Stop as soon as we have two samples, allow up to 10 s for PnP.
@@ -68,7 +81,7 @@ namespace AwSwitch
                 return new Result { State=after, Message=error==null ?
                     "Picture unchanged. USB movement could not be verified. Check the receivers or use PIP/PBP → USB Switch." :
                     "USB Switch was not confirmed. No retry was sent. "+error };
-            return new Result { State=after, Verified=true, Message=previous==true ?
+            return new Result { State=after, Verified=true, Local=!previous, Message=previous==true ?
                 "Windows released the AW39 hub. Check the mouse on the Mac. Picture unchanged." :
                 "Windows received the AW39 hub. Picture unchanged." };
         }

@@ -177,18 +177,30 @@ static bool readPanel(void *unused,AWState *out) {
     api.release(s.av);
     return ok;
 }
+static int sendUSB(int (*probe)(void),bool (*valid)(void *),void *context) {
+    Sink s={0};
+    if (!connectPanel(&s)) return 0;
+    uint16_t mapping=0,action=AW_USB_TOGGLE;
+    int result=0;
+    if (request(s,AW_USB_SWITCH,false,&mapping)) {
+        if (valid && (!probe || probe()!=1 || !valid(context))) result=-1;
+        else result=request(s,AW_USB_SWITCH,true,&action);
+    }
+    api.release(s.av);
+    return result;
+}
 static bool setPanel(void *unused,uint8_t code,uint16_t value) {
     (void)unused;
     if ((code!=AW_PRIMARY && code!=AW_MODE && code!=AW_EXTRA && code!=AW_USB_SWITCH && code!=AW_VIDEO_SWAP) ||
         (code==AW_VIDEO_SWAP && value!=AW_SWAP_PAIR) ||
         (code==AW_USB_SWITCH && value!=AW_USB_TOGGLE) ||
         (code==AW_PRIMARY && !AWKnownPort(value)) || (code==AW_MODE && !AWCount(value))) return false;
+    if (code==AW_USB_SWITCH) return sendUSB(NULL,NULL,NULL)==1;
     Sink s={0};
     if (!connectPanel(&s)) return false;
-    uint16_t mapping=0;
-    bool ok=(code!=AW_USB_SWITCH || request(s,code,false,&mapping)) && request(s,code,true,&value);
+    bool ok=request(s,code,true,&value);
     api.release(s.av);
     return ok;
 }
 static void waitPanel(unsigned ms) { delayUS(ms*1000); }
-AWTransport AWMacTransport(void) { return (AWTransport){NULL,readPanel,setPanel,waitPanel}; }
+AWTransport AWMacTransport(void) { return (AWTransport){NULL,readPanel,setPanel,waitPanel,sendUSB}; }

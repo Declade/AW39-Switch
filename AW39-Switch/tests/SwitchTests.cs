@@ -410,16 +410,47 @@ internal static class SwitchTests
         foreach (var y in new[]{0,110,2110,2160,2450}) Check(!edge.AtBorder(new System.Drawing.Point(1440,y),box),"ASUS pass-through");
         var watch=new Crossing();
         Check(!watch.Sample(edge,box,enter,0,false) && !watch.Sample(edge,box,enter,200,false),"starting on seam is inert");
-        Check(!watch.Sample(edge,box,center,250,false) && !watch.Sample(edge,box,enter,300,false) && !watch.Sample(edge,box,asus,450,false)
-            && watch.Sample(edge,box,asus,470,false),"enter across adjacent ASUS with dwell");
+        Check(!watch.Sample(edge,box,center,250,false) && watch.Sample(edge,box,enter,300,false)
+            && !watch.Sample(edge,box,asus,450,false),"start live check at divider without extra dwell");
+        Check(edge.MaySend(new System.Drawing.Point(4,1100),box,250,false) &&
+            !edge.MaySend(center,box,250,false) && !edge.MaySend(asus,box,250,true) &&
+            !edge.MaySend(asus,box,1500,false),"continued crossing, reversal, drag and timeout");
         for(int t=480;t<3100;t+=25) Check(!watch.Sample(edge,box,enter,t,false),"no repeat while resting on seam");
         foreach (bool drag in new[]{true,false}) {
             watch=new Crossing();
             watch.Sample(edge,box,center,0,false);
-            watch.Sample(edge,box,enter,20,drag);
-            if(!drag) watch.Sample(edge,box,center,100,false);
-            Check(!watch.Sample(edge,box,enter,200,false),"cancel when dragging or backing away");
+            Check(watch.Sample(edge,box,enter,20,drag)==!drag,"skip a drag before starting the monitor check");
+            Check(!edge.MaySend(drag?enter:center,box,230,drag),"cancel when dragging or backing away");
         }
+        foreach (int side in new[]{0,1}) foreach (int interval in new[]{8,15,20,34,90}) {
+            var path=side==0?edge:normal;
+            int sign=side==0?-1:1,divider=side==0?box.Left:box.Right-1;
+            foreach (int speed in new[]{100,750,2500,4800,9000,20000}) {
+                var test=new Crossing();
+                int actions=0,started=-1;
+                for(int t=0;t<=10000;t+=interval) {
+                    int offset=Math.Min(1439,(int)(t*speed/1000.0)-500);
+                    var q=new System.Drawing.Point(divider+sign*offset,1080);
+                    if(test.Sample(path,box,q,t,false)) {actions++;started=t;}
+                }
+                Check(actions==1 && started<=500000/speed+interval,"exactly one crossing at varying speeds");
+                Check(path.MaySend(new System.Drawing.Point(divider+sign*1439,1080),box,250,false),
+                    "no arbitrary cutoff in the adjacent screen");
+            }
+        }
+        var diagonal=new System.Drawing.Point(10,800);
+        Check(!edge.CrossedFrom(new System.Drawing.Point(1445,15),diagonal,box),"diagonal actually passed through a corner");
+        watch=new Crossing();
+        Check(!watch.Sample(edge,box,center,0,false) &&
+            !watch.Sample(edge,box,new System.Drawing.Point(1439,30),20,false) &&
+            !watch.Sample(edge,box,asus,50,false) && !watch.Sample(edge,box,enter,80,false),
+            "enter via top bypass and remain on ASUS");
+        watch=new Crossing();
+        Check(!watch.Sample(edge,box,center,0,false) && !watch.Sample(edge,box,asus,800,false),
+            "late tick after a suspended desktop cannot initiate transfer");
+        watch=new Crossing();
+        Check(!watch.Sample(edge,box,edge.Landing(box),0,false) && watch.Sample(edge,box,asus,25,false),
+            "simple reverse trip from the new landing position");
         watch=new Crossing();
         watch.Reset(0,1500);
         for(int t=0;t<1500;t+=50) Check(!watch.Sample(edge,box,t%400==0?center:enter,t,false),"settle after USB arrival");
@@ -434,6 +465,10 @@ internal static class SwitchTests
         var pip=PointerEdge.For(inset,region);
         Check(region.Left==3040 && pip.Side==BorderSide.Inset && pip.AtBorder(new System.Drawing.Point(3400,1599),box)
             && !pip.AtBorder(pip.Landing(box),box),"calibrated PIP and return");
+        watch=new Crossing();
+        Check(!watch.Sample(pip,box,center,0,false) &&
+            watch.Sample(pip,box,new System.Drawing.Point(3400,1599),15,false) &&
+            !pip.MaySend(center,box,245,false),"leave the inset before transmission to cancel");
         Check(PointerEdge.For(inset,Area.Empty)==null && Editor.SavedInset(mark,new Area(0,0,5120,2160)).IsEmpty
             && Editor.SavedInset(new[]{2560,2160,int.MaxValue,2,300,150},box).IsEmpty,"stale or invalid mark disabled");
         foreach (Layout mode in Layouts.Choices)
@@ -447,6 +482,9 @@ internal static class SwitchTests
                 !path.AtBorder(path.Landing(box),box),"landing never triggers a return");
         }
         var m=new EmulatedPanel{Current=pair};
+        m.ReadErrors=1;
+        var transient=UsbHandoff.Run(m,()=>true,pair,()=>true);
+        Check(transient.Cancelled && transient.State==null && !m.Calls.Any(),"lost preflight read does not send USB or permanently disable following");
         Check(UsbHandoff.Run(m,()=>false,pair,()=>true).Cancelled && !m.Calls.Any(),"hub not on Windows");
         Check(UsbHandoff.Run(m,()=>true,pair,()=>false).Cancelled && !m.Calls.Any(),"left divider during preflight");
         Check(UsbHandoff.Run(m,()=>true,new PanelState(0x24,0x0F0F,0x6E5B),()=>true).Cancelled && !m.Calls.Any(),"order changed during preflight");

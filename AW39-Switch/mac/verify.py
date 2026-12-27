@@ -46,7 +46,7 @@ def verify(get):
     info=get('Info.plist')
     meta=plistlib.loads(info)
     check(meta['CFBundleIdentifier']=='local.aw39switch.mac' and meta['LSMinimumSystemVersion']=='14.0','app metadata')
-    check(meta['CFBundleShortVersionString']=='2.4.1' and meta['CFBundleVersion']=='6','release version')
+    check(meta['CFBundleShortVersionString']=='2.5.0' and meta['CFBundleVersion']=='7','release version')
     check(meta['CFBundleExecutable']=='AW39Switch' and meta['CFBundleName']=='AW39 Switch','binary name')
     resources=get('_CodeSignature/CodeResources')
     records=plistlib.loads(resources)['files2']
@@ -98,6 +98,7 @@ def verify(get):
         check(b'\0hidden\0' not in data and b'\0isHidden\0' in data, 'Cocoa visibility')
         check(all(s in data for s in (b'AWMonitor',b'ShareFrame Audience',b'AW39.layout.',b'pauseForMonitor')), 'combined application')
         check(all(s in data for s in (b'switchUSB:',b'toggleFollow:',b'CGWarpMouseCursorPosition',b'--usb-status')), 'USB menu and mouse handoff')
+        check(all(s in data for s in (b'showNotice:',b'beginActivityWithOptions:reason:',b'endActivity:')), 'USB feedback and background activity')
         if arch=='arm64':
             check(all(s in data for s in (b'IOUSBHostDevice',b'idVendor',b'idProduct',b'CFNumberGetValue')), 'USB presence check')
             check(all(s in data for s in (b'IOAVServiceReadI2C',b'IOAVServiceWriteI2C',b'DCPAVServiceProxy')), 'DDC transport')

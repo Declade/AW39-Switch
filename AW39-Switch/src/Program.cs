@@ -10,8 +10,8 @@ using System.Windows.Threading;
 [assembly: AssemblyTitle("AW39 Switch")]
 [assembly: AssemblyDescription("Alienware AW3926QW layouts and ShareFrame presentation controls")]
 [assembly: AssemblyProduct("AW39 Switch")]
-[assembly: AssemblyVersion("2.4.1.0")]
-[assembly: AssemblyFileVersion("2.4.1.0")]
+[assembly: AssemblyVersion("2.5.0.0")]
+[assembly: AssemblyFileVersion("2.5.0.0")]
 
 namespace AwSwitch
 {

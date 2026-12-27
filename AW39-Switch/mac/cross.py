@@ -51,7 +51,7 @@ stub("objc", """_objc_empty_cache objc_alloc objc_alloc_init objc_autoreleasePoo
      objc_unsafeClaimAutoreleasedReturnValue objc_opt_class objc_opt_isKindOfClass""", "NSObject",
      path="/usr/lib/libobjc.A.dylib")
 stub("CoreFoundation","__CFConstantStringClassReference")
-stub("Foundation",classes="NSArray NSBundle NSDictionary NSString NSValue NSNumber NSUserDefaults")
+stub("Foundation",classes="NSArray NSBundle NSDictionary NSString NSValue NSNumber NSUserDefaults NSProcessInfo")
 stub("AppKit", """NSFontWeightBold NSFontWeightMedium NSFontWeightRegular NSFontWeightSemibold NSRectFill
      NSWorkspaceScreensDidSleepNotification NSWorkspaceSessionDidResignActiveNotification NSWorkspaceWillSleepNotification
      NSWorkspaceDidWakeNotification NSWorkspaceScreensDidWakeNotification NSWorkspaceSessionDidBecomeActiveNotification""",

@@ -116,6 +116,7 @@ namespace AwSwitch
                 handled=true;
                 PointerFrame();
             }
+            if (msg==0x0219) nextHubCheck=0; // WM_DEVICECHANGE, no writes from a device notification
             if (msg==0x007E) {
                 DisplayChanged();
                 if (capture!=null) InterruptShare();

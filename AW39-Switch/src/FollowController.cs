@@ -16,19 +16,25 @@ namespace AwSwitch
     {
         private readonly Crossing crossing=new Crossing();
         private readonly Stopwatch followClock=Stopwatch.StartNew();
-        private readonly DispatcherTimer followTimer=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(20) };
+        private readonly DispatcherTimer followTimer=new DispatcherTimer(DispatcherPriority.Input) { Interval=TimeSpan.FromMilliseconds(15) };
         private long nextHubCheck,refreshAfter;
         private int followRevision;
         private bool? owner;
-        private int presentReads;
+        private int reconnectReads;
         private bool drawing, followStopped;
         private volatile bool sessionAway, sleeping;
         private Area monitorBounds;
         private PointerEdge route;
+        private FollowNotice notice;
         private string routeHint;
         [DllImport("user32.dll")] private static extern bool GetCursorPos(out PixelPoint point);
         [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
         [DllImport("user32.dll")] private static extern bool GetCursorInfo(ref CursorDescription info);
+        private delegate bool PointReader(out PixelPoint point);
+        private PointReader readPointer=GetCursorPos;
+        private Func<int,int,bool> placePointer=SetCursorPos;
+        private Func<bool> pointerShown=PointerVisible;
+        private Func<Area> followBounds;
         [StructLayout(LayoutKind.Sequential)]
         private struct CursorDescription { public int size,flags; public IntPtr cursor; public PixelPoint point; }
 
@@ -39,6 +45,7 @@ namespace AwSwitch
         }
         private void SetupFollow()
         {
+            followBounds=AwBounds;
             Get<CheckBox>("FollowMouse").Click+=delegate {EnableFollow(Get<CheckBox>("FollowMouse").IsChecked==true);};
             Click("OutlineInset",MarkInset);
             followTimer.Tick+=delegate {
@@ -53,12 +60,12 @@ namespace AwSwitch
             bool old=settings.FollowMouse;
             settings.FollowMouse=enabled;
             if (!Persist()) {settings.FollowMouse=old;UpdateFollow();return;}
-            owner=null;presentReads=0;nextHubCheck=0;
+            owner=null;reconnectReads=0;nextHubCheck=0;
             ResetRoute();
             UpdateFollow();UpdateTray();
             if (enabled) {
                 Note("Enable Follow mouse on the Mac too. Use the middle of the divider to switch. Use the ends to reach your other display. Keep drives off the monitor hub.");
-                if (interactive && panel is WindowsDdc) refreshAfter=followClock.ElapsedMilliseconds+250;
+                if (interactive && panel is WindowsDdc) refreshAfter=followClock.ElapsedMilliseconds+1;
             } else Note("Follow mouse is off. The picture and USB connection have not changed.");
         }
         private void PauseFollowing()
@@ -73,13 +80,28 @@ namespace AwSwitch
             followStopped=true;
             followTimer.Stop();
             Interlocked.Increment(ref followRevision);
+            if (notice!=null) {notice.Dispose();notice=null;}
+        }
+        private void ShowFollowNotice(bool local)
+        {
+            if (!interactive || !(panel is WindowsDdc) || !settings.FollowMouse || route==null ||
+                quitting || sleeping || sessionAway || capture!=null || audience!=null || picking || drawing) return;
+            try {
+                if (notice==null) notice=new FollowNotice();
+                notice.Present(monitorBounds,local);
+            } catch (Exception) {
+                // A failed visual acknowledgement must never repeat or undo USB.
+                if (notice!=null) {notice.Dispose();notice=null;}
+            }
         }
         private void FollowDisplayChanged()
         {
             Interlocked.Increment(ref followRevision);
             if (window.Dispatcher.HasShutdownStarted) return;
             window.Dispatcher.BeginInvoke(new Action(delegate {
+                if (notice!=null) notice.Dismiss();
                 if (!settings.FollowMouse || followStopped) return;
+                reconnectReads=0;
                 crossing.Reset(followClock.ElapsedMilliseconds,1600);
                 refreshAfter=followClock.ElapsedMilliseconds+1800;
             }));
@@ -100,7 +122,10 @@ namespace AwSwitch
             hint.ToolTip=hint.Text;
             Get<TextBlock>("UsbHint").Text=settings.FollowMouse && route!=null ?
                 (owner==true ? "On Windows" : owner==false ? "Away from PC" : "Checking hub") : "Manual handoff";
-            if (settings.FollowMouse && interactive && panel is WindowsDdc && !followStopped) followTimer.Start();
+            if (settings.FollowMouse && interactive && panel is WindowsDdc && !followStopped) {
+                followTimer.Interval=TimeSpan.FromMilliseconds(route!=null && owner==true ? 15 : 80);
+                followTimer.Start();
+            }
             else followTimer.Stop();
         }
         internal static Area SavedInset(int[] saved,Area bounds)
@@ -121,13 +146,21 @@ namespace AwSwitch
         private void ResetRoute()
         {
             Interlocked.Increment(ref followRevision);
-            crossing.Reset(followClock.ElapsedMilliseconds,1100);
+            crossing.Reset(followClock.ElapsedMilliseconds,320);
             refreshAfter=0;
             route=null; routeHint=null;
-            if (last==null || !settings.FollowMouse) return;
+            if (!settings.FollowMouse) return;
+            if (last==null) {
+                if (reconnectReads<3 && interactive && panel is WindowsDdc) {
+                    refreshAfter=followClock.ElapsedMilliseconds+800*(1<<reconnectReads++);
+                    routeHint="Rechecking the monitor connection";
+                } else routeHint="Refresh to check the monitor";
+                return;
+            }
+            reconnectReads=0;
             routeHint=UsbHandoff.Blocked(last,panel.Supported);
             if (routeHint!=null) return;
-            monitorBounds=AwBounds();
+            monitorBounds=followBounds();
             if (monitorBounds.IsEmpty) {routeHint="Refresh to locate the AW39";return;}
             var inset=SavedInset(last.Mode==Layout.SmallInset ? settings.SmallMacInset : settings.LargeMacInset,monitorBounds);
             route=PointerEdge.For(last,inset);
@@ -164,60 +197,84 @@ namespace AwSwitch
         {
             long now=followClock.ElapsedMilliseconds;
             if (followStopped || !settings.FollowMouse || sessionAway || sleeping || busy || quitting || Modal || trial!=null || drawing || picking) {
-                crossing.Reset(now,1200);return;
+                crossing.Reset(now,320);return;
             }
             if (refreshAfter>0) {
-                if (now>=refreshAfter) {refreshAfter=0;Refresh(false);}
+                if (now>=refreshAfter) {refreshAfter=0;Refresh(false,true);}
                 return;
             }
             if (route==null) return;
             if (now>=nextHubCheck) {
-                nextHubCheck=now+400;
+                nextHubCheck=now+(owner==true ? 350 : 75);
                 bool? here=probeHub();
-                if (here==null) {presentReads=0;crossing.Reset(now,1200);return;}
-                if (here==true && owner==false && ++presentReads<2) return;
-                presentReads=0;
+                if (here==null) {crossing.Reset(now,320);return;}
                 if (here!=owner) {
                     bool received=owner==false && here==true;
-                    owner=here;
-                    crossing.Reset(now,1500);
-                    UpdateFollow();
+                    crossing.Reset(now,320);
                     if (received) {
-                        // Only move the local cursor on a confirmed new arrival,
-                        // never when enabling the feature or changing settings.
-                        var edge=route;
-                        var bounds=monitorBounds;
-                        var expected=last;
-                        int ticket=Volatile.Read(ref followRevision);
-                        VerifyArrival(expected,edge,bounds,ticket);
+                        // Verify the layout while waiting for the second USB
+                        // sample, instead of delaying the check by another poll.
+                        VerifyArrival(last,route,monitorBounds,Volatile.Read(ref followRevision));
                         return;
                     }
+                    owner=here;
+                    nextHubCheck=now+75;
+                    UpdateFollow();
                 }
             }
             if (owner!=true) return;
             PixelPoint point;
-            if (!GetCursorPos(out point)) {crossing.Reset(now,1300);return;}
-            if (!crossing.Sample(route,monitorBounds,point,now,heldKeys() || !PointerVisible())) return;
+            if (!readPointer(out point)) {crossing.Reset(now,320);return;}
+            if (!crossing.Sample(route,monitorBounds,point,now,heldKeys() || !pointerShown())) return;
             var path=route;var screen=monitorBounds;
             int revision=Volatile.Read(ref followRevision);
             RunUsb(last,delegate {
                 PixelPoint cursor;
-                return !sessionAway && !sleeping && revision==Volatile.Read(ref followRevision) && !heldKeys() && PointerVisible() &&
-                    GetCursorPos(out cursor) && path.AtBorder(cursor,screen);
+                return !sessionAway && !sleeping && !quitting && revision==Volatile.Read(ref followRevision) &&
+                    readPointer(out cursor) && path.MaySend(cursor,screen,followClock.ElapsedMilliseconds-now,heldKeys() || !pointerShown());
             });
+        }
+        private void ObserveTransfer(UsbHandoff.Result result,bool automatic)
+        {
+            if (!settings.FollowMouse || !result.Verified || !result.Local.HasValue) return;
+            nextHubCheck=0;
+            if (result.Local.Value) return; // Normal arrival verification also covers manual returns.
+            owner=false;
+            // Park the inactive pointer back on the AW39 if it ran onto the
+            // ASUS during the transfer. It's then in place before USB returns.
+            PixelPoint p;
+            if (automatic && route!=null &&
+                !quitting && !sessionAway && !sleeping && !heldKeys() && probeHub()==false &&
+                monitorBounds.Equals(followBounds()) && readPointer(out p) && !monitorBounds.Contains(p) &&
+                route.AtBorder(p,monitorBounds)) {
+                var target=route.Landing(monitorBounds);
+                placePointer(target.X,target.Y);
+            }
         }
         private async void VerifyArrival(PanelState expected,PointerEdge edge,Area bounds,int ticket)
         {
             busy=true;
+            PixelPoint start;
+            bool hadPoint=readPointer(out start);
             try {
                 var current=await System.Threading.Tasks.Task.Run(()=>engine.Status());
-                bool canMove=current.Matches(expected) && ticket==Volatile.Read(ref followRevision) &&
-                    settings.FollowMouse && !sessionAway && !sleeping && !quitting && bounds.Equals(AwBounds()) && probeHub()==true && !heldKeys();
+                bool here=probeHub()==true;
+                PixelPoint cursor;
+                bool alreadyMoving=hadPoint && readPointer(out cursor) && edge.Inside(cursor,bounds) &&
+                    (Math.Abs(cursor.X-start.X)>8 || Math.Abs(cursor.Y-start.Y)>8);
+                bool sameScreen=current.Matches(expected) && ticket==Volatile.Read(ref followRevision) && bounds.Equals(followBounds());
+                bool canMove=sameScreen && settings.FollowMouse && !sessionAway && !sleeping && !quitting &&
+                    here && !heldKeys() && !alreadyMoving;
+                owner=here;
+                nextHubCheck=0;
                 State(current);
                 if (canMove) {
                     var p=edge.Landing(bounds);
-                    SetCursorPos(p.X,p.Y);
-                    Note("Mouse and keyboard are on Windows. The layout is unchanged.");
+                    if (!placePointer(p.X,p.Y)) { Note("Hub connected. Move the pointer onto the AW39.",true);return; }
+                }
+                if (here) {
+                    if (sameScreen) ShowFollowNotice(true);
+                    Note(describeHub());
                 }
             } catch (Exception e) {State(null);Note(e.Message,true);}
             finally {End();}

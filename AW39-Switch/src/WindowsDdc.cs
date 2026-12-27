@@ -224,9 +224,16 @@ namespace AwSwitch
 
         public void Write(Feature feature, int value)
         {
-            WithDisplay((h,c) => {
+            WriteChecked(feature,value,null);
+        }
+        // The extra E7 read itself takes ~60 ms here. Recheck the crossing
+        // after that read, as close as possible to the hardware command.
+        internal bool WriteChecked(Feature feature,int value,Func<bool> confirm)
+        {
+            return WithDisplay((h,c) => {
                 Supported.ValidateWrite(feature, value);
                 if (feature==Feature.Usb) ReadCode(h,feature);
+                if (confirm!=null && !confirm()) {readPath=null;return false;}
                 if (readRevision!=link.Revision || !String.Equals(readPath,c.Path,StringComparison.OrdinalIgnoreCase))
                     throw new DisplayInterrupted("The Windows display changed before the command. No further changes sent. Refresh to see the current layout.");
                 readPath=null;
@@ -235,7 +242,7 @@ namespace AwSwitch
                 } finally {
                     if (feature!=Feature.Usb) link.Changed(feature==Feature.Layout || feature==Feature.Swap ? 1200 : feature==Feature.Main ? 800 : 400);
                 }
-                return 0;
+                return true;
             });
         }
         public void Pause(int milliseconds) { Thread.Sleep(milliseconds); }

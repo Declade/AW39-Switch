@@ -17,6 +17,9 @@ typedef struct {
     bool (*read)(void *context,AWState *out);
     bool (*set)(void *context,uint8_t feature,uint16_t value);
     void (*wait)(unsigned ms);
+    // One E7 action. Recheck the local sender after the last hardware read.
+    // -1 means the gesture was cancelled before transmission.
+    int (*guardedUSB)(int (*probe)(void),bool (*valid)(void *),void *context);
 } AWTransport;
 
 typedef enum {

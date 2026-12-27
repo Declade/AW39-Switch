@@ -6,6 +6,8 @@ Use a mouse and keyboard on both sides of an Alienware AW3926QW split. The monit
 
 ## Set up the work Mac
 
+**Upgrading to 2.5.0** — Quit the old Mac copy before opening the new app. Upgrade both computers to get the quicker divider checks in both directions. The saved layout and Follow mouse preference stay on each computer.
+
 1. On an Apple silicon Mac running macOS 14 or newer, download **AW39-Switch-Mac.zip** above. If you use the release page, expand **Assets** and select that file. The two source archives are for developers.
 2. Unzip the file in Finder. Open **AW39 Switch.app** if your organization permits it. The app is ad hoc signed and has no Apple notarization. If your Mac blocks it, use the approved software review process.
 3. Keep the existing split. In **Monitor**, select **Check display and USB**. Look for **Equal halves** and **USB-C**. The receivers will be missing from the Mac while Windows owns the hub.
@@ -19,12 +21,12 @@ Use a mouse and keyboard on both sides of an Alienware AW3926QW split. The monit
 
 ## Move between computers
 
-- From Windows, move left into the middle of the divider. Pause briefly and give the receivers a few seconds to reconnect. If macOS asks about the known accessories, click **Allow** with the built-in trackpad.
+- From Windows, move left through the middle of the divider in one motion. Leave the pointer on that side while USB reconnects. If macOS asks about the known accessories, click **Allow** with the built-in trackpad.
 - From the Mac, move right to return. The pointer lands near the middle of the receiving edge. Each computer checks its own pointer and the hub connection locally. No keystrokes or mouse movements are sent over the network.
 - To reach a second Windows display on the left, cross in the top or bottom tenth of the edge. Dragging or holding a modifier also bypasses the handoff.
 - For manual recovery, use **Switch USB** in the app or **PIP/PBP → USB Switch** on the monitor. **Video Swap** changes the picture.
 
-The live USB test confirmed that both receivers worked on the Mac and returned to Windows with the same split. Windows initiated both commands. Automatic two-way crossing still needs a check with the app running on the work Mac.
+The app starts checking the monitor as soon as the pointer crosses the edge. A short notice shows which computer is receiving the hub. These notices stay hidden while the app’s presentation tools are in use. The physical USB connection can still take several seconds. The live split test verified both receivers on the Mac and their return to Windows. The new gesture detection was tested in simulation.
 
 ## Layouts and Teams
 

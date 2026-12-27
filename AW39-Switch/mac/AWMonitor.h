@@ -2,6 +2,13 @@
 #import "Views.h"
 #import "AWPanel.h"
 #ifdef SF_CROSS
+// NSProcessInfo.h values for the cross compiler. Native builds use Foundation.
+#define NSActivityUserInitiatedAllowingIdleSystemSleep (0x00FFFFFFULL & ~(1ULL << 20))
+@interface NSProcessInfo : NSObject
+@property(class,readonly) NSProcessInfo *processInfo;
+- (id)beginActivityWithOptions:(unsigned long long)options reason:(NSString *)reason;
+- (void)endActivity:(id)activity;
+@end
 @interface NSEvent (AWKeys)
 + (NSEventModifierFlags)modifierFlags;
 + (NSUInteger)pressedMouseButtons;
@@ -34,6 +41,7 @@ enum { NSTerminateCancel=0, NSTerminateNow=1, NSTerminateLater=2 };
 
 @protocol AWHost <NSObject>
 - (void)pauseForMonitor;
+- (BOOL)presenting;
 - (void)bringControls:(id)sender;
 @end
 

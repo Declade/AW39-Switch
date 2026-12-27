@@ -66,27 +66,46 @@ namespace AwSwitch
             if (Side==BorderSide.Inset) return !Rectangle.Inflate(Inset,24,24).Contains(cursor);
             return Distance(cursor,screen)>=36;
         }
+        private double Along(Point p,Rectangle screen)
+        {
+            return Horizontal?(p.X-screen.Left)/(double)screen.Width:(p.Y-screen.Top)/(double)screen.Height;
+        }
+        private bool InLane(double along)
+        {
+            double margin=(End-Start)*0.1;
+            return along>=Start+margin && along<End-margin;
+        }
         internal bool AtBorder(Point cursor,Rectangle screen)
         {
             if (Side==BorderSide.Inset)
                 return screen.Contains(cursor) && Rectangle.Inflate(Inset,-6,-6).Contains(cursor);
-            // The ASUS is to the left of the Windows half in the OS, so the
-            // cursor may already be on the ASUS by the next timer tick.
-            int distance=Distance(cursor,screen);
-            if (distance>3 || distance < -480) return false;
-            double along=Horizontal?(cursor.X-screen.Left)/(double)screen.Width:(cursor.Y-screen.Top)/(double)screen.Height;
-            double margin=(End-Start)*0.1;
-            return along>=Start+margin && along<End-margin;
+            // A fast crossing can span the whole adjacent display during DDC.
+            // CrossedFrom verifies the actual point of entry, not its depth.
+            return Distance(cursor,screen)<=1 && InLane(Along(cursor,screen));
+        }
+        internal bool CrossedFrom(Point from,Point to,Rectangle screen)
+        {
+            if (!screen.Contains(from) || !AtBorder(to,screen)) return false;
+            if (Side==BorderSide.Inset) return !AtBorder(from,screen);
+            int before=Distance(from,screen), after=Distance(to,screen);
+            if (before<=1) return false;
+            double f=before/(double)(before-Math.Min(after,0));
+            return InLane(Along(from,screen)+(Along(to,screen)-Along(from,screen))*f);
+        }
+        internal bool MaySend(Point cursor, Rectangle screen,long age,bool blocked)
+        {
+            return !blocked && age>=0 && age<=1200 && AtBorder(cursor,screen);
         }
         internal Point Landing(Rectangle screen)
         {
             int x=screen.Left+(int)(screen.Width*(Start+End)/2);
             int y=screen.Top+(int)(screen.Height*(Start+End)/2);
+            int depth=Math.Min(160,Math.Max(48,(Horizontal?screen.Height:screen.Width)/12));
             switch (Side) {
-                case BorderSide.Left: x=screen.Left+64; break;
-                case BorderSide.Right: x=screen.Right-65; break;
-                case BorderSide.Top: y=screen.Top+64; break;
-                case BorderSide.Bottom: y=screen.Bottom-65; break;
+                case BorderSide.Left: x=screen.Left+depth; break;
+                case BorderSide.Right: x=screen.Right-1-depth; break;
+                case BorderSide.Top: y=screen.Top+depth; break;
+                case BorderSide.Bottom: y=screen.Bottom-1-depth; break;
                 case BorderSide.Inset:
                     x=Inset.Left+Inset.Width/2; y=Inset.Top+Inset.Height/2;
                     if (Inset.Left-screen.Left > screen.Right-Inset.Right) x=Inset.Left-65;
@@ -108,12 +127,13 @@ namespace AwSwitch
     // A held cursor, drags and a fresh USB connection cannot bounce it back.
     internal sealed class Crossing
     {
-        private bool armed,previousInPane;
-        private long entered=-1,readyAfter;
+        private bool armed;
+        private Point previous;
+        private long readyAfter;
         private long lastTime=-1;
         internal void Reset(long now,int quiet)
         {
-            armed=false;previousInPane=false;entered=-1;readyAfter=Math.Max(readyAfter,now+quiet);
+            armed=false;readyAfter=Math.Max(readyAfter,now+quiet);
         }
         internal bool Sample(PointerEdge edge,Rectangle bounds,Point point,long now,bool blocked)
         {
@@ -121,18 +141,14 @@ namespace AwSwitch
             lastTime=now;
             if (blocked || edge==null || bounds.Width<160 || bounds.Height<160) { Reset(now,0); return false; }
             if (now<readyAfter) return false;
-            if (edge.Inside(point,bounds)) {
-                armed=true;previousInPane=true;entered=-1;return false;
-            }
-            if (!edge.AtBorder(point,bounds)) {
-                if (!bounds.Contains(point)) armed=false;
-                previousInPane=bounds.Contains(point);entered=-1;return false;
-            }
-            if (!armed || (entered<0 && !previousInPane)) return false;
-            if (entered<0) entered=now;
-            if (now-entered<160) return false;
-            Reset(now,1500);
-            return true;
+            // Begin the read-only monitor check immediately. The live cursor,
+            // keys, layout and hub are checked again before the only USB write.
+            bool crossing=armed && edge.CrossedFrom(previous,point,bounds);
+            previous=point;
+            if (crossing) {Reset(now,320);return true;}
+            if (!bounds.Contains(point)) armed=false;
+            else if (edge.Inside(point,bounds)) armed=true;
+            return false;
         }
     }
 }

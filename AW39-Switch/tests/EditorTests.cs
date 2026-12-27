@@ -101,6 +101,53 @@ namespace AwSwitch
                     ((TextBlock)check.Window.FindName("Other")).Text.Contains("PG278QR"),"one display absent");
             } finally { check.Window.Close(); }
         }
+        private async Task CheckAutomaticHandoff(EmulatedPanel device)
+        {
+            // Both the cursor and the monitor are emulated. No desktop input.
+            var bounds=new System.Drawing.Rectangle(1440,0,2560,2160);
+            var pos=new System.Drawing.Point(1850,820);
+            int moves=0;
+            bool held=false,visible=true;
+            readPointer=delegate(out System.Drawing.Point p) {p=pos;return true;};
+            placePointer=(x,y)=>{moves++;pos=new System.Drawing.Point(x,y);return true;};
+            pointerShown=()=>visible;
+            heldKeys=()=>held;
+            probeHub=()=>device.Hub;
+            describeHub=()=>"Test USB";
+            followBounds=()=>bounds;
+            device.Current=new PanelState(0x24,0x0F1B,0x6E4F);
+            State(device.Current);
+            EnableFollow(true);
+            FollowTick();
+            Verify(owner==true && route.Side==BorderSide.Left && moves==0,"initial hub detection never moves the pointer");
+            Verify(bounds.Contains(FollowNotice.Position(bounds)),"USB acknowledgement inside Windows pane");
+            await Task.Delay(360);
+            FollowTick();
+            pos.X=230; // From the AW39 directly across most of the ASUS.
+            FollowTick();
+            await Idle();
+            Verify(!device.Hub && owner==false && device.Calls.SequenceEqual(new[]{"E7 FF00"}),"one automatic outbound action");
+            Verify(moves==1 && route.Inside(pos,bounds),"park pointer on AW39 after verified departure");
+            pos.X=100;
+            FollowTick();
+            Verify(!busy && !device.Hub && device.Calls.Count==1,"cannot switch while the other computer owns USB");
+            device.Hub=true;
+            nextHubCheck=0;
+            FollowTick();
+            await Idle();
+            Verify(moves==2 && owner==true && pos==route.Landing(bounds) && settings.FollowMouse,
+                "return lands in the Windows pane and keeps following");
+            Verify(Get<TextBlock>("UsbHint").Text=="On Windows" && device.Calls.Count==1,"arrival never sends a second USB switch");
+            await Task.Delay(360);
+            foreach (int block in new[]{1,2,3,4}) {
+                pos.X=1800;FollowTick();
+                held=block==1;visible=block!=2;sessionAway=block==3;sleeping=block==4;
+                pos.X=100;FollowTick();
+                held=false;visible=true;sessionAway=sleeping=false;
+                Verify(!busy && device.Hub && device.Calls.Count==1,"no action during drag, hidden pointer, lock or sleep");
+            }
+            EnableFollow(false);
+        }
         private async Task Exercise(EmulatedPanel device,string directory,bool countdown)
         {
             Verify(Program.Parse(new string[0])=="show" && Program.Parse(new [] {"--toggle","1"})=="slot1" &&
@@ -202,7 +249,6 @@ namespace AwSwitch
             Dispatch("full");
             await Task.Delay(110); await Idle();
             Verify(last.Mode==Layout.Single && last.Main==Port.DisplayPort,"return requested during switch");
-            Console.WriteLine("Passed {0} editor checks. All commands used an emulated display.",assertions);
         }
         private void ShareChecks(string directory)
         {
@@ -263,6 +309,11 @@ namespace AwSwitch
                     var ui=new Editor(p,files,Preferences.Defaults(),false);
                     await ui.Exercise(p,args.Length==0?null:args[0],args.Contains("--countdown"));
                     ui.window.Close();
+                    var crossingPanel=new EmulatedPanel();
+                    var crossingUi=new Editor(crossingPanel,files,Preferences.Defaults(),false);
+                    await crossingUi.CheckAutomaticHandoff(crossingPanel);
+                    crossingUi.window.Close();
+                    Console.WriteLine("Passed {0} editor checks including automatic departure and return. All commands used an emulated display.",assertions);
                 } catch(Exception ex) { Console.Error.WriteLine(ex.ToString()); code=1; }
                 finally {
                     if (File.Exists(files.Path)) File.Delete(files.Path);

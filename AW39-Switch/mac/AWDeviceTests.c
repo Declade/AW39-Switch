@@ -134,6 +134,8 @@ static Status send(Ref port,uint32_t chip,uint32_t address,void *raw,uint32_t le
     *value(b[2])=v;
     return 0;
 }
+static bool turnBack(void *count) {return ++*(int*)count==1;}
+static bool stillAtEdge(void *count) {++*(int*)count;return true;}
 int main(void) {
     AWTransport io=AWMacTransport();
     AWState state;
@@ -187,6 +189,13 @@ int main(void) {
         assert(!setPanel(NULL,0xe7,0xff00) && sim.set==usbStart+3);
         sim.unsupported=0;
         assert(!setPanel(NULL,0xe7,0xff01) && !setPanel(NULL,0xe7,0x1500) && sim.set==usbStart+3);
+        int checks=0;
+        assert(AWUSBAtEdge(io,AWMacHub,&state,&before,turnBack,&checks)==AW_USB_CANCELLED);
+        assert(checks==2 && sim.set==usbStart+3 && sim.hasHub);
+        checks=0;
+        assert(AWUSBAtEdge(io,AWMacHub,&state,&before,stillAtEdge,&checks)==AW_USB_RELEASED);
+        assert(checks==2 && sim.set==usbStart+4 && !sim.hasHub);
+        assert(AWUSBHandoff(io,AWMacHub,&state)==AW_USB_RECEIVED && sim.hasHub);
         assert(AWMatches(before,state) && sim.mapping==0x1500);
         assert(sim.opened==sim.closed);
     }
